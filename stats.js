@@ -4,6 +4,46 @@ const supabaseClient = supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
 
 let dadesGlobals = [];
 
+function parseDateInputLocal(val, endOfDay = false) {
+    if (!val) return null;
+    const [y, m, d] = val.split('-').map(Number);
+    if (!y || !m || !d) return null;
+    return endOfDay
+        ? new Date(y, m - 1, d, 23, 59, 59, 999)
+        : new Date(y, m - 1, d, 0, 0, 0, 0);
+}
+
+function formatLocalDateKey(dateObj) {
+    const y = dateObj.getFullYear();
+    const m = String(dateObj.getMonth() + 1).padStart(2, '0');
+    const d = String(dateObj.getDate()).padStart(2, '0');
+    return `${y}-${m}-${d}`;
+}
+
+async function obtenirTotsElsRegistresUsuari(userId) {
+    const pageSize = 1000;
+    let from = 0;
+    let tots = [];
+
+    while (true) {
+        const { data, error } = await supabaseClient
+            .from('registres')
+            .select('*')
+            .eq('user_id', userId)
+            .order('data_hora', { ascending: true })
+            .range(from, from + pageSize - 1);
+
+        if (error) throw error;
+        if (!data || data.length === 0) break;
+
+        tots = tots.concat(data);
+        if (data.length < pageSize) break;
+        from += pageSize;
+    }
+
+    return tots;
+}
+
 document.addEventListener("DOMContentLoaded", async () => {
     aplicarFiltresTempsPredefinits();
     await carregarDadesInicials();
@@ -23,16 +63,10 @@ async function carregarDadesInicials() {
             return;
         }
 
-        const { data: registres, error } = await supabaseClient
-            .from('registres')
-            .select('*')
-            .eq('user_id', session.user.id)
-            .order('data_hora', { ascending: true });
+        const registres = await obtenirTotsElsRegistresUsuari(session.user.id);
 
         const loadingEl = document.getElementById('loading');
         if (loadingEl) loadingEl.style.display = 'none';
-
-        if (error) throw error;
 
         if (!registres || registres.length === 0) {
             if (loadingEl) {
@@ -54,7 +88,11 @@ async function carregarDadesInicials() {
 }
 
 function inicialitzarFiltreTipus(registres) {
-    const tipusUnics = [...new Set(registres.filter(r => r.tipus_registre === 'maldecap').map(r => r.valor))].sort();
+    const tipusUnics = [...new Set(
+        registres
+            .filter(r => r.tipus_registre === 'maldecap' && r.valor)
+            .map(r => String(r.valor).trim())
+    )].sort((a, b) => a.localeCompare(b, 'ca', { sensitivity: 'accent' }));
     const container = document.getElementById('containerCheckboxesTipus');
     container.innerHTML = '';
 
@@ -105,8 +143,8 @@ function aplicarFiltresTempsPredefinits() {
             const tresMesosEnrere = new Date();
             tresMesosEnrere.setMonth(avui.getMonth() - 3);
             
-            inputInici.value = tresMesosEnrere.toISOString().split('T')[0];
-            inputFi.value = avui.toISOString().split('T')[0];
+            inputInici.value = formatLocalDateKey(tresMesosEnrere);
+            inputFi.value = formatLocalDateKey(avui);
         }
         
         actualitzarEstadistiques();
@@ -129,8 +167,8 @@ function aplicarFiltresTempsPredefinits() {
     }
 
     if (dataInici) {
-        document.getElementById('dataInici').value = dataInici.toISOString().split('T')[0];
-        document.getElementById('dataFi').value = avui.toISOString().split('T')[0];
+        document.getElementById('dataInici').value = formatLocalDateKey(dataInici);
+        document.getElementById('dataFi').value = formatLocalDateKey(avui);
     } else {
         document.getElementById('dataInici').value = '';
         document.getElementById('dataFi').value = '';
@@ -146,14 +184,14 @@ function actualitzarEstadistiques() {
     const filtreMedicacio = document.getElementById('selectMedicacio').value;
     const horesPrèvies = parseFloat(document.getElementById('inputHoresPrebies').value) || 8;
     
-    const intensitatsSeleccionades = Array.from(document.querySelectorAll('.chkIntensitat:checked')).map(cb => cb.value);
+    const intensitatsSeleccionades = Array.from(document.querySelectorAll('.chkIntensitat:checked')).map(cb => cb.value.trim().toLowerCase());
     const totalIntensitats = document.querySelectorAll('.chkIntensitat').length;
     const txtInt = document.getElementById('txtIntensitatSel');
     if (intensitatsSeleccionades.length === totalIntensitats) txtInt.textContent = "Totes les intensitats";
     else if (intensitatsSeleccionades.length === 0) txtInt.textContent = "Cap intensitat";
     else txtInt.textContent = `${intensitatsSeleccionades.length} seleccionades`;
 
-    const tipusSeleccionats = Array.from(document.querySelectorAll('.chkTipus:checked')).map(cb => cb.value);
+    const tipusSeleccionats = Array.from(document.querySelectorAll('.chkTipus:checked')).map(cb => cb.value.trim().toLowerCase());
     const totalTipus = document.querySelectorAll('.chkTipus').length;
     const txtTipus = document.getElementById('txtTipusSel');
     if (tipusSeleccionats.length === totalTipus) txtTipus.textContent = "Tots els tipus";
@@ -162,31 +200,34 @@ function actualitzarEstadistiques() {
 
     document.getElementById('subtitolCorrelacio').textContent = `Aliments o esdeveniments registrats durant les darreres ${horesPrèvies} hores prèvies a cada tipus d'episodi:`;
 
-    let dataIniciVal = document.getElementById('dataInici').value;
-    let dataFiVal = document.getElementById('dataFi').value;
+    const dataIniciVal = document.getElementById('dataInici').value;
+    const dataFiVal = document.getElementById('dataFi').value;
 
-    let minDateFiltre = dataIniciVal ? new Date(dataIniciVal) : null;
-    let maxDateFiltre = dataFiVal ? new Date(dataFiVal) : new Date();
+    const iniciFiltreDate = parseDateInputLocal(dataIniciVal, false);
+    const fiFiltreDate = parseDateInputLocal(dataFiVal, true);
+
+    let minDateFiltre = iniciFiltreDate;
+    let maxDateFiltre = fiFiltreDate || new Date();
 
     const registresFiltrats = dadesGlobals.filter(r => {
         const dataR = new Date(r.data_hora);
 
         if (opcioPeriode !== 'tots') {
-            if (dataIniciVal && dataR < new Date(dataIniciVal)) return false;
-            if (dataFiVal) {
-                const fiDate = new Date(dataFiVal);
-                fiDate.setHours(23, 59, 59, 999);
-                if (dataR > fiDate) return false;
-            }
+            if (iniciFiltreDate && dataR < iniciFiltreDate) return false;
+            if (fiFiltreDate && dataR > fiFiltreDate) return false;
         }
 
         if (r.tipus_registre === 'maldecap') {
             if (filtreMedicacio !== 'tots') {
-                if (filtreMedicacio === 'amb' && !r.medicacio) return false;
-                if (filtreMedicacio === 'sense' && r.medicacio) return false;
+                const teMedicacio = Boolean(r.medicacio);
+                if (filtreMedicacio === 'amb' && !teMedicacio) return false;
+                if (filtreMedicacio === 'sense' && teMedicacio) return false;
             }
-            if (!intensitatsSeleccionades.includes(r.intensitat)) return false;
-            if (!tipusSeleccionats.includes(r.valor)) return false;
+            const intensitatNorm = r.intensitat ? String(r.intensitat).trim().toLowerCase() : '';
+            if (intensitatNorm && !intensitatsSeleccionades.includes(intensitatNorm)) return false;
+
+            const tipusNorm = r.valor ? String(r.valor).trim().toLowerCase() : '';
+            if (tipusNorm && !tipusSeleccionats.includes(tipusNorm)) return false;
         }
 
         return true;
@@ -207,7 +248,8 @@ function actualitzarEstadistiques() {
     // 1. Formatget per a tipologies
     const comptadorTipologia = {};
     malsDeCap.forEach(r => {
-        comptadorTipologia[r.valor] = (comptadorTipologia[r.valor] || 0) + 1;
+        const val = r.valor ? String(r.valor).trim() : 'Sense tipus';
+        comptadorTipologia[val] = (comptadorTipologia[val] || 0) + 1;
     });
     renderitzarGraficFormatget('chart-tipologia', comptadorTipologia, 'episodis', 'totalCardTipologia');
 
@@ -215,7 +257,8 @@ function actualitzarEstadistiques() {
     const comptadorIntensitat = {};
     malsDeCap.forEach(r => {
         if (r.intensitat) {
-            comptadorIntensitat[r.intensitat] = (comptadorIntensitat[r.intensitat] || 0) + 1;
+            const intVal = String(r.intensitat).trim();
+            comptadorIntensitat[intVal] = (comptadorIntensitat[intVal] || 0) + 1;
         }
     });
     const colorsIntensitat = {
@@ -262,7 +305,7 @@ function actualitzarEstadistiques() {
     // Correlacions per tipus
     const containerCorrelacions = document.getElementById('list-correlacions-per-tipus');
     containerCorrelacions.innerHTML = '';
-    const tipusUnicsActius = [...new Set(malsDeCap.map(m => m.valor))];
+    const tipusUnicsActius = [...new Set(malsDeCap.map(m => String(m.valor || '').trim()).filter(Boolean))];
 
     if (tipusUnicsActius.length === 0) {
         containerCorrelacions.innerHTML = '<em style="font-size:0.9rem; color:var(--text-light);">Sense episodis de mal de cap en aquest període</em>';
@@ -270,7 +313,7 @@ function actualitzarEstadistiques() {
     }
 
     tipusUnicsActius.forEach(tipus => {
-        const malsTipus = malsDeCap.filter(m => m.valor === tipus);
+        const malsTipus = malsDeCap.filter(m => String(m.valor || '').trim() === tipus);
         const comptadorAliments = {};
 
         malsTipus.forEach(mal => {
@@ -316,7 +359,6 @@ function actualitzarTargetesDestacadesDinamiques(filtreMedicacio, malsDeCapFiltr
     const iconaRellotge = `<svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="color:var(--accent);"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>`;
     const iconaPíndola = `<svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="color:var(--success);"><path d="m10.5 20.5 10-10a4.95 4.95 0 1 0-7-7l-10 10a4.95 4.95 0 1 0 7 7Z"/><path d="m8.5 8.5 7 7"/></svg>`;
 
-    // Textos de títols segons el filtre
     if (filtreMedicacio === 'amb') {
         elTitolActuals.innerHTML = `${iconaCalendari} Quants dies porto sense medicar-me?`;
         elTitolMax.innerHTML = `${iconaRellotge} Quin és el període més llarg sense medicar-me?`;
@@ -331,12 +373,11 @@ function actualitzarTargetesDestacadesDinamiques(filtreMedicacio, malsDeCapFiltr
         elTitolMitjana.innerHTML = `${iconaPíndola} Quina és la mitjana d'episodis de mal de cap / mes?`;
     }
 
-    // 1. Dies actuals (des del darrer registre global corresponent fins a avui)
     let registresBaseActuals = dadesGlobals.filter(r => r.tipus_registre === 'maldecap');
     if (filtreMedicacio === 'amb') {
-        registresBaseActuals = registresBaseActuals.filter(r => r.medicacio);
+        registresBaseActuals = registresBaseActuals.filter(r => Boolean(r.medicacio));
     } else if (filtreMedicacio === 'sense') {
-        registresBaseActuals = registresBaseActuals.filter(r => !r.medicacio);
+        registresBaseActuals = registresBaseActuals.filter(r => !Boolean(r.medicacio));
     }
 
     if (registresBaseActuals.length === 0) {
@@ -353,11 +394,9 @@ function actualitzarTargetesDestacadesDinamiques(filtreMedicacio, malsDeCapFiltr
         elValActuals.textContent = `${Math.max(diffDies, 0)} dies`;
     }
 
-    // 2. Període més llarg de dies nets (consecutius) dins del període temporal seleccionat
     const maxDiesNets = calcularPeriodeMaximDiesNets(malsDeCapFiltrats, dataInici, dataFi);
     elValMax.textContent = `${maxDiesNets} dies`;
 
-    // 3. Mitjana mensual (en funció del període temporal seleccionat)
     const totalRegistresMes = malsDeCapFiltrats.length;
     const diffTempsMS = Math.abs(dataFi - dataInici);
     const totalDies = Math.max(diffTempsMS / (1000 * 60 * 60 * 24), 1);
@@ -367,16 +406,13 @@ function actualitzarTargetesDestacadesDinamiques(filtreMedicacio, malsDeCapFiltr
     elValMitjana.textContent = `${mitjanaMes.toFixed(1)} / mes`;
 }
 
-// Funció auxiliar ultra-precisa basada en la diferència exacta entre dates i registres
 function calcularPeriodeMaximDiesNets(malsDeCapFiltrats, dataInici, dataFi) {
     if (!dataInici || !dataFi) return 0;
 
-    // Ordenem cronològicament els episodis filtrats
     const ordenats = [...malsDeCapFiltrats].sort((a, b) => new Date(a.data_hora) - new Date(b.data_hora));
     
     let maxDiesNets = 0;
     
-    // Si no hi ha cap episodi en aquest període, tot el rang temporal és una única gran ratxa neta
     const limitInici = new Date(dataInici.getTime());
     limitInici.setHours(0, 0, 0, 0);
 
@@ -390,7 +426,6 @@ function calcularPeriodeMaximDiesNets(malsDeCapFiltrats, dataInici, dataFi) {
         return Math.max(diffTotal, 0);
     }
 
-    // 1. Comprovem el període des de l'inici del filtre fins al primer episodi
     const primerEpisodi = new Date(ordenats[0].data_hora);
     primerEpisodi.setHours(0, 0, 0, 0);
     if (primerEpisodi > limitInici) {
@@ -398,21 +433,18 @@ function calcularPeriodeMaximDiesNets(malsDeCapFiltrats, dataInici, dataFi) {
         if (diffInici > maxDiesNets) maxDiesNets = diffInici;
     }
 
-    // 2. Comprovem els intervals nets entre episodis consecutius dins del període
     for (let i = 0; i < ordenats.length - 1; i++) {
         const d1 = new Date(ordenats[i].data_hora);
         d1.setHours(0, 0, 0, 0);
         const d2 = new Date(ordenats[i + 1].data_hora);
         d2.setHours(0, 0, 0, 0);
 
-        // Els dies nets entre dos episodis és la diferència menys 1 (perquè el dia de l'episodi no compta com a net)
         const diffInterval = Math.round((d2 - d1) / (1000 * 60 * 60 * 24)) - 1;
         if (diffInterval > maxDiesNets) {
             maxDiesNets = diffInterval;
         }
     }
 
-    // 3. Comprovem des de l'últim episodi fins avui (o fins al final del límit del filtre)
     const darrerEpisodi = new Date(ordenats[ordenats.length - 1].data_hora);
     darrerEpisodi.setHours(0, 0, 0, 0);
     if (limitFi > darrerEpisodi) {
@@ -511,7 +543,7 @@ function renderitzarGraficEvolucioContinua(containerId, malsDeCap, tipusAgrupaci
             const dayNr = (target.getDay() + 6) % 7;
             target.setDate(target.getDate() - dayNr);
             target.setHours(0, 0, 0, 0);
-            clau = target.toISOString().split('T')[0];
+            clau = formatLocalDateKey(target);
         } else if (tipusAgrupacio === 'dia') {
             clau = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
         }
@@ -538,7 +570,7 @@ function renderitzarGraficEvolucioContinua(containerId, malsDeCap, tipusAgrupaci
         const dayNr = (curr.getDay() + 6) % 7;
         curr.setDate(curr.getDate() - dayNr);
         while (curr <= dataFi) {
-            clausTotals.push(curr.toISOString().split('T')[0]);
+            clausTotals.push(formatLocalDateKey(curr));
             curr.setDate(curr.getDate() + 7);
         }
     } else if (tipusAgrupacio === 'dia') {
@@ -570,8 +602,8 @@ function renderitzarGraficEvolucioContinua(containerId, malsDeCap, tipusAgrupaci
             const nomsMesos = ['Gen', 'Febr', 'Març', 'Abr', 'Maig', 'Juny', 'Jul', 'Ag', 'Set', 'Oct', 'Nov', 'Des'];
             labelText = `${nomsMesos[parseInt(mes) - 1]} ${any}`;
         } else if (tipusAgrupacio === 'setmana') {
-            const dSetmana = new Date(clau);
-            labelText = `Set ${String(dSetmana.getDate()).padStart(2, '0')}/${String(dSetmana.getMonth() + 1).padStart(2, '0')}`;
+            const [anyS, mesS, diaS] = clau.split('-');
+            labelText = `Set ${diaS}/${mesS}`;
         } else if (tipusAgrupacio === 'dia') {
             const [any, mes, dia] = clau.split('-');
             labelText = `${dia}/${mes}`;

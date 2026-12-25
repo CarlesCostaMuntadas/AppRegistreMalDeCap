@@ -171,11 +171,12 @@
                                 <th>Data i Hora</th>
                                 <th>Tipus</th>
                                 <th>Detall / Valor</th>
+                                <th style="width: 44px; text-align: right;">Edita</th>
                             </tr>
                         </thead>
                         <tbody id="taulaUltimsRegistresBody">
                             <tr>
-                                <td colspan="3" style="text-align: center; color: var(--text-light); padding: 12px;">Carregant registres...</td>
+                                <td colspan="4" style="text-align: center; color: var(--text-light); padding: 12px;">Carregant registres...</td>
                             </tr>
                         </tbody>
                     </table>
@@ -183,6 +184,55 @@
             </div>
 
         </div>
+    </div>
+
+    <!-- Modal d'edició de registre -->
+    <div id="modalEditarRegistre" class="hidden" style="position: fixed; inset: 0; background: rgba(15, 23, 42, 0.5); z-index: 1100; display: flex; align-items: center; justify-content: center; padding: 16px;">
+        <form id="formEditarRegistre" class="card" style="width: 100%; max-width: 440px; gap: 14px;">
+            <div style="display: flex; justify-content: space-between; align-items: center;">
+                <h3 id="titolModalEditar" style="margin: 0; font-size: 1.05rem; font-weight: 700;">Editar registre</h3>
+                <button type="button" class="icon-text-btn" onclick="tancarModalEdicio()">✕</button>
+            </div>
+            <input type="hidden" id="editRegistreId">
+            <input type="hidden" id="editTipusRegistre">
+
+            <div class="field">
+                <label for="editDataHora">Data i Hora</label>
+                <input type="datetime-local" id="editDataHora" required>
+            </div>
+
+			<div class="field">
+				<label id="labelEditValor" for="editValor">Aliment o activitat</label>
+				<input type="text" id="editValor" autocomplete="off" required>
+			</div>
+
+            <div id="campsEdicioMalDeCap" class="hidden" style="display: flex; flex-direction: column; gap: 14px;">
+                <div class="field">
+                    <label for="editIntensitat">Intensitat</label>
+                    <select id="editIntensitat">
+                        <option value="Lleuger">Lleuger</option>
+                        <option value="Moderat">Moderat</option>
+                        <option value="Sever">Sever</option>
+                    </select>
+                </div>
+                <div class="field">
+                    <div class="checkbox-field">
+                        <input type="checkbox" id="editMedicacio">
+                        <label for="editMedicacio">He pres medicació</label>
+                    </div>
+                </div>
+            </div>
+
+            <div class="field">
+                <label for="editObservacions">Observacions (Opcional)</label>
+                <textarea id="editObservacions"></textarea>
+            </div>
+
+            <div style="display: flex; gap: 10px; justify-content: flex-end; margin-top: 4px;">
+                <button type="button" class="secondary-outline" style="flex: 0 0 auto; padding: 10px 16px;" onclick="tancarModalEdicio()">Cancel·la</button>
+                <button type="submit" class="primary" style="margin-top: 0; padding: 10px 18px;">Desa canvis</button>
+            </div>
+        </form>
     </div>
 
     <!-- Peu de pàgina -->

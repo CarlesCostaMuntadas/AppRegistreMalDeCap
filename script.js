@@ -6,6 +6,42 @@ const SUPABASE_ANON_KEY = "sb_publishable_QtYdLnDhZqJ6nJgYWX5I8g_nug6i59_";
 
 const supabaseClient = supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
 
+let registresRecentsCache = {};
+
+async function obtenirTotsElsRegistres(selectCols = '*', orderByCol = null, ascending = true) {
+    const pageSize = 1000;
+    let from = 0;
+    let tots = [];
+
+    while (true) {
+        let query = supabaseClient
+            .from('registres')
+            .select(selectCols)
+            .range(from, from + pageSize - 1);
+
+        if (orderByCol) {
+            query = query.order(orderByCol, { ascending });
+        }
+
+        const { data, error } = await query;
+        if (error) throw error;
+        if (!data || data.length === 0) break;
+
+        tots = tots.concat(data);
+        if (data.length < pageSize) break;
+        from += pageSize;
+    }
+
+    return tots;
+}
+
+function formatDateTimeLocalInput(isoString) {
+    const d = new Date(isoString);
+    if (isNaN(d.getTime())) return "";
+    const offset = d.getTimezoneOffset();
+    return new Date(d.getTime() - (offset * 60 * 1000)).toISOString().slice(0, 16);
+}
+
 document.addEventListener("DOMContentLoaded", async () => {
     const { data: { session } } = await supabaseClient.auth.getSession();
     gestionarEstatSessio(session);
@@ -76,6 +112,12 @@ document.addEventListener("DOMContentLoaded", async () => {
         btnDownloadCsv.addEventListener("click", descarregarCsvPropis);
     }
 
+    // Formulari d'edició
+    const formEditar = document.getElementById("formEditarRegistre");
+    if (formEditar) {
+        formEditar.addEventListener("submit", guardarEdicioRegistre);
+    }
+
     establirDatesActuals();
     inicialitzarEsdeveniments();
 
@@ -91,11 +133,7 @@ document.addEventListener("DOMContentLoaded", async () => {
 // ==========================================
 async function carregarOpcionsDatalists() {
     try {
-        const { data, error } = await supabaseClient
-            .from('registres')
-            .select('tipus_registre, valor');
-
-        if (error) throw error;
+        const data = await obtenirTotsElsRegistres('tipus_registre, valor');
 
         const esdevenimentsBase = ["Cafè", "Patata", "Ioga"];
         const malDeCapBase = [
@@ -158,12 +196,14 @@ async function carregarUltimsRegistres() {
         if (error) throw error;
 
         if (!data || data.length === 0) {
-            tbody.innerHTML = `<tr><td colspan="3" style="text-align: center; color: var(--text-light); padding: 12px;">Encara no hi ha registres.</td></tr>`;
+            tbody.innerHTML = `<tr><td colspan="4" style="text-align: center; color: var(--text-light); padding: 12px;">Encara no hi ha registres.</td></tr>`;
             return;
         }
 
+        registresRecentsCache = {};
         tbody.innerHTML = "";
         data.forEach(r => {
+            registresRecentsCache[r.id] = r;
             const tr = document.createElement("tr");
 
             let dataFormatejada = r.data_hora;
@@ -182,20 +222,107 @@ async function carregarUltimsRegistres() {
                 tipusBadge = `<span class="badge-tag badge-esdeveniment">Aliment/Activitat</span>`;
             } else {
                 tipusBadge = `<span class="badge-tag badge-maldecap">Mal de cap</span>`;
-                detallText = `<strong>${r.valor}</strong> (${r.intensitat}${r.medicacio ? ', amb medicació' : ''})`;
+                detallText = `<strong>${r.valor}</strong> (${r.intensitat || '-'}${r.medicacio ? ', amb medicació' : ''})`;
+            }
+
+            if (r.observacions) {
+                detallText += ` <span style="color: var(--text-light); font-size: 0.8rem;">— ${r.observacions}</span>`;
             }
 
             tr.innerHTML = `
                 <td style="white-space: nowrap; color: var(--text-light); font-size: 0.8rem;">${dataFormatejada}</td>
                 <td>${tipusBadge}</td>
                 <td>${detallText}</td>
+                <td style="text-align: right;">
+                    <button type="button" class="icon-text-btn" style="padding: 4px 7px;" title="Editar registre" onclick="obrirModalEdicio(${r.id})">✎</button>
+                </td>
             `;
             tbody.appendChild(tr);
         });
 
     } catch (err) {
         console.error("Error en carregar l'historial recent:", err);
-        tbody.innerHTML = `<tr><td colspan="3" style="text-align: center; color: #dc2626; padding: 12px;">Error al carregar les dades.</td></tr>`;
+        tbody.innerHTML = `<tr><td colspan="4" style="text-align: center; color: #dc2626; padding: 12px;">Error al carregar les dades.</td></tr>`;
+    }
+}
+
+// ==========================================
+// EDICIÓ DE REGISTRES
+// ==========================================
+window.obrirModalEdicio = function(id) {
+    const r = registresRecentsCache[id];
+    const modal = document.getElementById("modalEditarRegistre");
+    if (!r || !modal) return;
+
+    const esMalDeCap = r.tipus_registre === 'maldecap';
+    const inputValor = document.getElementById("editValor");
+
+    document.getElementById("editRegistreId").value = r.id;
+    document.getElementById("editTipusRegistre").value = r.tipus_registre;
+    document.getElementById("titolModalEditar").textContent = esMalDeCap ? "Editar episodi de mal de cap" : "Editar aliment o activitat";
+    document.getElementById("labelEditValor").textContent = esMalDeCap ? "Tipus de mal de cap" : "Aliment o activitat";
+    document.getElementById("editDataHora").value = formatDateTimeLocalInput(r.data_hora);
+
+    inputValor.setAttribute("list", esMalDeCap ? "llistaTipusMalDeCap" : "llistaEsdeveniments");
+    inputValor.value = r.valor || "";
+    document.getElementById("editObservacions").value = r.observacions || "";
+
+    const campsMDC = document.getElementById("campsEdicioMalDeCap");
+    if (esMalDeCap) {
+        campsMDC.classList.remove("hidden");
+        document.getElementById("editIntensitat").value = r.intensitat || "Moderat";
+        document.getElementById("editMedicacio").checked = Boolean(r.medicacio);
+    } else {
+        campsMDC.classList.add("hidden");
+    }
+
+    modal.classList.remove("hidden");
+};
+
+window.tancarModalEdicio = function() {
+    const modal = document.getElementById("modalEditarRegistre");
+    if (modal) modal.classList.add("hidden");
+};
+
+async function guardarEdicioRegistre(e) {
+    e.preventDefault();
+    const id = document.getElementById("editRegistreId").value;
+    const tipus = document.getElementById("editTipusRegistre").value;
+    const dataHoraInput = document.getElementById("editDataHora").value;
+    const valor = document.getElementById("editValor").value.trim();
+    const observacions = document.getElementById("editObservacions").value;
+
+    if (!id || !dataHoraInput || !valor) {
+        mostrarMissatge("Omple la data/hora i el camp principal.", "error");
+        return;
+    }
+
+    const canvis = {
+        data_hora: new Date(dataHoraInput).toISOString(),
+        valor,
+        observacions
+    };
+
+    if (tipus === 'maldecap') {
+        canvis.intensitat = document.getElementById("editIntensitat").value;
+        canvis.medicacio = document.getElementById("editMedicacio").checked;
+    }
+
+    try {
+        const { error } = await supabaseClient
+            .from('registres')
+            .update(canvis)
+            .eq('id', id);
+
+        if (error) throw error;
+
+        tancarModalEdicio();
+        mostrarMissatge("Registre actualitzat correctament!", "success");
+        carregarOpcionsDatalists();
+        carregarUltimsRegistres();
+    } catch (err) {
+        console.error("Error en actualitzar el registre:", err);
+        mostrarMissatge("Error en desar els canvis: " + err.message, "error");
     }
 }
 
@@ -328,11 +455,8 @@ async function gestionarEnviament(e, tipusFormulari) {
 
 async function descarregarCsvPropis() {
     try {
-        const { data, error } = await supabaseClient
-            .from('registres')
-            .select('*');
+        const data = await obtenirTotsElsRegistres('*');
 
-        if (error) throw error;
         if (!data || data.length === 0) {
             mostrarMissatge("No hi ha dades per descarregar.", "error");
             return;
